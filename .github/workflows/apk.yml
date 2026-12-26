@@ -1,0 +1,50 @@
+name: APK Dark Hub
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Encontrar o projeto
+        run: |
+          if [ ! -f package.json ]; then
+            for z in *.zip; do [ -f "$z" ] && unzip -q -o "$z" -d _src; done
+            for z in _src/*.zip; do [ -f "$z" ] && unzip -q -o "$z" -d _src; done
+          fi
+          DIR=$(find . -name package.json -not -path '*/node_modules/*' -printf '%d %h\n' | sort -n | head -1 | cut -d' ' -f2-)
+          test -n "$DIR" || { echo "package.json nao encontrado"; exit 1; }
+          echo "DIR=$DIR" >> "$GITHUB_ENV"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Guardar a assinatura do APK
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: maxhub-keystore-v1
+      - name: Gerar APK
+        run: |
+          cd "$DIR"
+          mkdir -p ~/.android
+          [ -f ~/.android/debug.keystore ] || keytool -genkeypair -keystore ~/.android/debug.keystore -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Dark Hub"
+          npm ci
+          npm run build
+          npx cap add android
+          node scripts/prepare-android.mjs
+          npx cap sync android
+          cd android
+          bash ../scripts/build-android.sh
+          cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/DarkHub.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DarkHub-APK
+          path: DarkHub.apk
+          if-no-files-found: error
